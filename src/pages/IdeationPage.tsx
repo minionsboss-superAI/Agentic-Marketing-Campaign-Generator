@@ -450,25 +450,25 @@ const IdeationPage: React.FC = () => {
       console.error(`❌ Failed to generate ${columnId} posts:`, err);
       
       // Reset loading state and clear any partial posts using functional update
-      setSocialMediaColumns(prev => prev.map(col => 
-        col.id === columnId ? { 
-          ...col, 
-          isGenerating: false, 
-          posts: [] // Keep posts empty on error for clean state
-        } : col
-      ));
-      
+        setSocialMediaColumns(prev => prev.map(col => 
+          col.id === columnId ? { 
+            ...col, 
+            isGenerating: false, 
+            posts: [] // Keep posts empty on error for clean state
+          } : col
+        ));
+        
       // Show detailed error message for debugging
       const errorMessage = err instanceof Error ? err.message : 'Unknown error occurred';
-      const postType = columnId === 'text-only' ? 'text_url' : 
-                      columnId === 'text-image' ? 'text_image' : 'text_video';
-      console.error(`Generation error details:`, { columnId, postType, error: err });
-      
-      toast.error(`Failed to generate ${columnId.replace('-', ' + ')} posts: ${errorMessage}. Please check your connection and try again.`);
-    } finally {
+        const postType = columnId === 'text-only' ? 'text_url' : 
+                        columnId === 'text-image' ? 'text_image' : 'text_video';
+        console.error(`Generation error details:`, { columnId, postType, error: err });
+        
+        toast.error(`Failed to generate ${columnId.replace('-', ' + ')} posts: ${errorMessage}. Please check your connection and try again.`);
+          } finally {
       // CRITICAL FIX: Always clear the ref state
-      generationStateRef.current[columnId] = false;
-    }
+        generationStateRef.current[columnId] = false;
+      }
   }, [currentCampaign, preferredDesign, suggestedHashtags, socialMediaColumns, executeAbortableCall]);
 
 
@@ -686,14 +686,15 @@ const IdeationPage: React.FC = () => {
       }, 500);
     }
     
-    // CRITICAL FIX 1.4: Use safe localStorage operations
+    // CRITICAL FIX: Improved state restoration logic
     const savedColumns = loadColumnsFromStorage();
+    const hasExistingPosts = (columns: any[]) => columns && columns.some(col => col.posts && col.posts.length > 0);
     
-    if (savedColumns && savedColumns.length > 0) {
+    if (savedColumns && hasExistingPosts(savedColumns)) {
       console.log('📦 Restored social media columns from localStorage for campaign:', currentCampaign.id);
       setSocialMediaColumns(savedColumns);
-    } else if (currentCampaign.socialMediaColumns && currentCampaign.socialMediaColumns.length > 0) {
-      console.log('📦 Using campaign data columns');
+    } else if (currentCampaign.socialMediaColumns && hasExistingPosts(currentCampaign.socialMediaColumns)) {
+      console.log('📦 Using campaign data columns with existing posts');
       // CRITICAL FIX: Reset any stuck generation states when restoring from campaign data
       const cleanedColumns = currentCampaign.socialMediaColumns.map((col: any) => ({
         ...col,
@@ -703,9 +704,49 @@ const IdeationPage: React.FC = () => {
       
       setSocialMediaColumns(cleanedColumns as SocialMediaColumn[]);
     } else {
-      console.log('🎯 No saved columns found - generating initial posts');
-      // Auto-generate initial posts when page loads
-      generateAllPosts();
+      console.log('🎯 No posts found - checking if columns have structure but no posts');
+      // If we have column structure but no posts, preserve the structure but don't auto-generate
+      if (savedColumns && savedColumns.length > 0) {
+        console.log('📋 Preserving column structure without posts');
+        setSocialMediaColumns(savedColumns);
+      } else if (currentCampaign.socialMediaColumns && currentCampaign.socialMediaColumns.length > 0) {
+        console.log('📋 Using campaign column structure');
+        const cleanedColumns = currentCampaign.socialMediaColumns.map((col: any) => ({
+          ...col,
+          isGenerating: false,
+          isGeneratingVisuals: false
+        }));
+        setSocialMediaColumns(cleanedColumns as SocialMediaColumn[]);
+      } else {
+        console.log('🎯 No structure found - initializing default columns');
+        // Only initialize default columns if there's no structure at all
+        setSocialMediaColumns([
+          {
+            id: 'text-only',
+            title: 'Text + URL Posts',
+            description: 'Marketing text with product URL for link unfurling',
+            mediaType: 'text-only' as const,
+            posts: [],
+            isGenerating: false
+          },
+          {
+            id: 'text-image',
+            title: 'Text + Image Posts',
+            description: 'Shortened text with AI-generated images',
+            mediaType: 'text-with-image' as const,
+            posts: [],
+            isGenerating: false
+          },
+          {
+            id: 'text-video',
+            title: 'Text + Video Posts',
+            description: 'Marketing text with AI-generated videos',
+            mediaType: 'text-with-video' as const,
+            posts: [],
+            isGenerating: false
+          }
+        ]);
+      }
     }
   }, [currentCampaign, navigate, isRegeneratingAnalysis, loadColumnsFromStorage, generateAllPosts, regenerateAIAnalysis]);
 
@@ -1563,20 +1604,36 @@ const IdeationPage: React.FC = () => {
                                     src={post.content.imageUrl} 
                                     alt="Generated marketing image"
                                     className="w-full h-48 object-cover"
-                                    onLoad={() => {
+                                    onLoad={(e) => {
                                       console.log(`✅ IMAGE_LOADED: Post ${post.id} image loaded successfully`);
+                                      console.log(`✅ Image dimensions: ${e.currentTarget.naturalWidth}x${e.currentTarget.naturalHeight}`);
+                                      console.log(`✅ Image URL: ${post.content.imageUrl}`);
                                     }}
                                     onError={(e) => {
                                       console.error(`❌ IMAGE_ERROR: Post ${post.id} image failed to load:`, e);
+                                      console.log(`🔍 Full Image URL: ${post.content.imageUrl}`);
                                       console.log(`🔍 Image URL length: ${post.content.imageUrl?.length}`);
-                                      console.log(`🔍 Image URL format: ${post.content.imageUrl?.substring(0, 50)}...`);
+                                      console.log(`🔍 Error details:`, e);
+                                      
+                                      // Test direct backend URL access
+                                      fetch(post.content.imageUrl)
+                                        .then(response => {
+                                          console.log(`🔍 Direct fetch response:`, response.status, response.statusText);
+                                          if (!response.ok) {
+                                            console.error(`🔍 Backend serving issue: ${response.status} ${response.statusText}`);
+                                          }
+                                        })
+                                        .catch(fetchError => {
+                                          console.error(`🔍 Network error:`, fetchError);
+                                        });
+                                      
                                       // Fallback to placeholder if image fails to load
                                       e.currentTarget.src = 'https://picsum.photos/400/240?blur=2';
                                     }}
                                   />
                                   {/* Debug overlay */}
                                   <div className="absolute top-1 right-1 bg-black/50 text-white text-xs px-1 rounded">
-                                    {post.content.imageUrl ? `${Math.round(post.content.imageUrl.length / 1024)}KB` : 'No Image'}
+                                    {post.content.imageUrl ? 'Image Ready' : 'No Image'}
                                   </div>
                                 </div>
                               )}
